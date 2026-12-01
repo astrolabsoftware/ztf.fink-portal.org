@@ -1,9 +1,9 @@
 about-time==4.2.1
 ads==0.12.6
 aiodns==3.2.0
-aiohappyeyeballs==2.4.4
-aiohttp==3.11.11
-aiosignal==1.3.2
+aiohappyeyeballs==2.5.0
+aiohttp==3.13.5
+aiosignal==1.4.0
 alabaster==1.0.0
 alive-progress==3.2.0
 annotated-types==0.7.0
@@ -117,7 +117,7 @@ psutil==6.1.1
 ptyprocess==0.7.0
 pure_eval==0.2.3
 py4j==0.10.9.7
-pyarrow==18.1.0
+pyarrow==21
 pycares==4.5.0
 pycparser==2.22
 pydantic==2.10.4
@@ -150,7 +150,7 @@ setuptools==76.0.0
 six==1.17.0
 snowballstemmer==2.2.0
 soupsieve==2.6
-space-rocks==1.10.3
+space-rocks==1.10.6
 Sphinx==8.1.3
 sphinx-astropy==1.9.1
 sphinx-automodapi==0.18.0
