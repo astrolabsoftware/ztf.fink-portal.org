@@ -52,9 +52,9 @@ docopt==0.6.2
 docutils==0.21.2
 executing==2.1.0
 faust-cchardet==2.1.19
-fink-filters==7.0
+fink-filters==7.49
 fink-spins==0.3.8
-fink-utils==0.77.0
+fink-utils==0.79.0
 finufft==2.3.1
 Flask==3.0.3
 Flask-Compress==1.17
@@ -150,7 +150,7 @@ setuptools==76.0.0
 six==1.17.0
 snowballstemmer==2.2.0
 soupsieve==2.6
-space-rocks==1.9.12
+space-rocks==1.10.3
 Sphinx==8.1.3
 sphinx-astropy==1.9.1
 sphinx-automodapi==0.18.0
@@ -184,5 +184,5 @@ xyzservices==2024.9.0
 yarl==1.18.3
 zipp==3.21.0
 zstandard==0.23.0
-git+https://github.com/astrolabsoftware/fink-science@8.52.0
+git+https://github.com/astrolabsoftware/fink-science@9.7.0
 git+https://gitlab.com/odysseas_xenos/asteroid-spinprops@91d9b03540645c9bc7dcde1ac5b3c8bc9a430a11
