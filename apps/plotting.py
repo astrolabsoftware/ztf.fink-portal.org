@@ -3653,9 +3653,9 @@ def integrate_aladin_lite(object_data):
                 showContextMenu: true,
                 showCooGridControl: true,
     }});
-    var cat = 'https://axel.u-strasbg.fr/HiPSCatService/Simbad';
-    var hips = A.catalogHiPS(cat, {{onClick: 'showTable', name: 'Simbad'}});
-    aladin.addCatalog(hips);
+    //var cat = 'https://axel.u-strasbg.fr/HiPSCatService/Simbad';
+    //var hips = A.catalogHiPS(cat, {{onClick: 'showTable', name: 'Simbad'}});
+    //aladin.addCatalog(hips);
     """
 
     # Unique positions of nearest reference object
