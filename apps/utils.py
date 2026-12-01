@@ -33,7 +33,6 @@ from astropy.io import fits
 from astropy.time import Time
 from astropy.visualization import AsymmetricPercentileInterval, simple_norm
 from astroquery.mpc import MPC
-from fink_utils.xmatch.simbad import get_simbad_labels
 from qrcode.image.styledpil import StyledPilImage
 from qrcode.image.styles.moduledrawers import RoundedModuleDrawer
 
@@ -48,7 +47,7 @@ import fink_filters.ztf.livestream as ffz
 # Access local or remove API endpoint
 
 
-simbad_types = get_simbad_labels("old_and_new")
+simbad_types = []  # get_simbad_labels("old_and_new")
 simbad_types = sorted(simbad_types, key=lambda s: s.lower())
 
 class_colors = {

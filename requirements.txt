@@ -1,9 +1,9 @@
 about-time==4.2.1
 ads==0.12.6
 aiodns==3.2.0
-aiohappyeyeballs==2.4.4
-aiohttp==3.11.11
-aiosignal==1.3.2
+aiohappyeyeballs==2.5.0
+aiohttp==3.13.5
+aiosignal==1.4.0
 alabaster==1.0.0
 alive-progress==3.2.0
 annotated-types==0.7.0
@@ -52,9 +52,9 @@ docopt==0.6.2
 docutils==0.21.2
 executing==2.1.0
 faust-cchardet==2.1.19
-fink-filters==7.0
+fink-filters==7.49
 fink-spins==0.3.8
-fink-utils==0.77.0
+fink-utils==0.79.0
 finufft==2.3.1
 Flask==3.0.3
 Flask-Compress==1.17
@@ -117,7 +117,7 @@ psutil==6.1.1
 ptyprocess==0.7.0
 pure_eval==0.2.3
 py4j==0.10.9.7
-pyarrow==18.1.0
+pyarrow==21
 pycares==4.5.0
 pycparser==2.22
 pydantic==2.10.4
@@ -150,7 +150,7 @@ setuptools==76.0.0
 six==1.17.0
 snowballstemmer==2.2.0
 soupsieve==2.6
-space-rocks==1.9.12
+space-rocks==1.10.6
 Sphinx==8.1.3
 sphinx-astropy==1.9.1
 sphinx-automodapi==0.18.0
@@ -184,5 +184,5 @@ xyzservices==2024.9.0
 yarl==1.18.3
 zipp==3.21.0
 zstandard==0.23.0
-git+https://github.com/astrolabsoftware/fink-science@8.52.0
+git+https://github.com/astrolabsoftware/fink-science@9.7.0
 git+https://gitlab.com/odysseas_xenos/asteroid-spinprops@91d9b03540645c9bc7dcde1ac5b3c8bc9a430a11
