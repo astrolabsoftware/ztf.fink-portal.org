@@ -3651,7 +3651,11 @@ def integrate_aladin_lite(object_data):
                 reticleColor: '#ff89ff',
                 reticleSize: 32,
                 showContextMenu: true,
-                showCooGridControl: true,
+                showCooGridControl: false,
+                showFullscreenControl: false,
+                showFrame: false,
+                showCooGridControl: false,
+                showProjectionControl: false
     }});
     //var cat = 'https://axel.u-strasbg.fr/HiPSCatService/Simbad';
     //var hips = A.catalogHiPS(cat, {{onClick: 'showTable', name: 'Simbad'}});
