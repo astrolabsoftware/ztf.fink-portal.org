@@ -529,7 +529,7 @@ def card_sso_rocks_params(data):
 
     ###### Physical parameters
     Taxonomical class: `{data.parameters.physical.taxonomy.class_.value}`
-    Absolute magnitude (HV mag): `{data.parameters.physical.absolute_magnitude.value}`
+    Absolute magnitude (HV mag): `{data.parameters.physical.absolute_magnitude.H.value}`
     Diameter (km): `{data.parameters.physical.diameter.value}`
 
     ###### Dynamical parameters (Epoch: {ref_epoch})
