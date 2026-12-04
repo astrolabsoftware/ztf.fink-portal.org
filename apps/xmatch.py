@@ -170,7 +170,7 @@ def upload_catalog():
                                     "justifyContent": "space-between",
                                     "alignItems": "center",
                                 }
-                            }
+                            },
                         )
                     ),
                     dmc.HoverCardDropdown(
