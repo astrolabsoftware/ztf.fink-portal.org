@@ -692,14 +692,16 @@ def tab_observability(pdf):
             dmc.AccordionItem(
                 [
                     dmc.AccordionControl(
-                        dmc.Group([
-                            dmc.Avatar(
-                                src="https://bh-tom2.astrouw.edu.pl/static/logo.png",
-                                radius="xs",
-                                size=20,
-                            ),
-                            html.Div(dmc.Text("Request follow-up from BHTOM")),
-                        ])
+                        dmc.Group(
+                            [
+                                dmc.Avatar(
+                                    src="https://bh-tom2.astrouw.edu.pl/static/logo.png",
+                                    radius="xs",
+                                    size=20,
+                                ),
+                                html.Div(dmc.Text("Request follow-up from BHTOM")),
+                            ]
+                        )
                     ),
                     dmc.AccordionPanel(
                         dmc.Stack(
