@@ -943,7 +943,6 @@ def submit_bhtom(
             color="red",
             autoClose=False,
         )
-        _LOG.warning("status: {} - {}".format(response.status_code, response.text))
     return [notification]
 
 
