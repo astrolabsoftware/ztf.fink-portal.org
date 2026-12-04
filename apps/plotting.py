@@ -16,6 +16,7 @@
 import io
 import copy
 import datetime
+import logging
 import textwrap
 from copy import deepcopy
 
@@ -65,6 +66,8 @@ from sbpy.photometry import HG, HG1G2
 
 from app import app
 
+_LOG = logging.getLogger(__name__)
+
 # from apps import __file__
 from apps.statistics import dic_names
 from apps.utils import (
@@ -93,6 +96,9 @@ ZTF_BANDS = {
 }
 SOCCA_PARAMS = ["H", "G1", "G2", "alpha0", "delta0", "period", "a_b", "a_c", "phi0"]
 
+SOCCA_CACHE_DIR = Path(tempfile.gettempdir()) / "fink_socca_cache"
+SOCCA_CACHE_DIR.mkdir(exist_ok=True)
+SOCCA_CACHE_TTL = 24 * 3600  # 24 h
 
 def make_band_trace(
     fid,
@@ -153,9 +159,6 @@ def make_band_trace(
         trace["error_y"].update(error_y)
 
     trace.update(kwargs)
-
-    if name and "DR" in name:
-        print(trace["marker"])
 
     return trace
 
@@ -3794,7 +3797,12 @@ def draw_sso_lightcurve(pdf) -> dict:
             "width": "100%",
             "height": "30pc",
         },
-        config={"displayModeBar": False},
+        config={
+            "displayModeBar": "hover",
+            "displaylogo": False,
+            "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"],
+            "toImageButtonOptions": {"format": "png", "filename": "lightcurve", "scale": 3},
+        },
     )
     card = dmc.Paper(graph)
     return card
@@ -4038,7 +4046,20 @@ models = {
 
 
 def fit_model(pdf, model):
-    """Fit hors SOCCA. Retourne None si pas de convergence."""
+    """Fit a photometric model (any model except SOCCA) on the observations.
+
+    Parameters
+    ----------
+    pdf : pandas.DataFrame
+        Fink observations of one object, with reduced magnitudes and phase angles.
+    model : str
+        Model name, must be a key of `models` (HG1G2, HG12, HG, SHG1G2, sfHG1G2).
+
+    Returns
+    -------
+    dict or None
+        Fitted parameters and their errors, None if the fit did not converge.
+    """
     outdic = estimate_sso_params(
         magpsf_red=pdf["i:magpsf_red"].to_numpy(),
         sigmapsf=pdf["i:sigmapsf"].to_numpy(),
@@ -4067,6 +4088,24 @@ def fit_model(pdf, model):
 
 
 def make_table(outdic, model, filts, table_id):
+    """Build the table of fitted parameters, one row per filter.
+
+    Parameters
+    ----------
+    outdic : dict
+        Fit results (parameters and their errors).
+    model : str
+        Model name, must be a key of `models`.
+    filts : array-like of int
+        Filter ids present in the data (1 for g, 2 for r).
+    table_id : str
+        Dash id of the table.
+
+    Returns
+    -------
+    dash.dash_table.DataTable
+        Table showing each parameter with its error.
+    """
     params = models[model]["params"]
 
     if model == "sfHG1G2":
@@ -4098,12 +4137,20 @@ def make_table(outdic, model, filts, table_id):
         style_header={"backgroundColor": "rgb(230, 230, 230)", "fontWeight": "bold"},
     )
 
-SOCCA_CACHE_DIR = Path(tempfile.gettempdir()) / "fink_socca_cache"
-SOCCA_CACHE_DIR.mkdir(exist_ok=True)
-SOCCA_CACHE_TTL = 24 * 3600  # 24 h
 
 def get_socca_cache(ssoid):
-    """Récupère les résultats SOCCA en cache s'ils ont moins de 24 h."""
+    """Read the SOCCA results from the cache if they are less than 24 h old.
+
+    Parameters
+    ----------
+    ssoid : str
+        Solar system object identifier.
+
+    Returns
+    -------
+    dict or None
+        Cached SOCCA results, None if missing, expired or unreadable.
+    """
     f = SOCCA_CACHE_DIR / f"{ssoid}.json"
     try:
         if time.time() - f.stat().st_mtime < SOCCA_CACHE_TTL:
@@ -4114,7 +4161,7 @@ def get_socca_cache(ssoid):
 
 
 def clean_socca_cache():
-    """Supprime tous les fichiers du cache de plus de 24 h."""
+    """Delete all the cache files older than 24 h."""
     now = time.time()
     for f in SOCCA_CACHE_DIR.glob("*.json"):
         try:
@@ -4125,18 +4172,39 @@ def clean_socca_cache():
 
 
 def save_socca_cache(ssoid, outdic):
-    """Enregistre les résultats SOCCA dans un fichier JSON temporaire."""
+    """Save the SOCCA results in a temporary JSON file, then clean the old files.
+
+    Parameters
+    ----------
+    ssoid : str
+        Solar system object identifier.
+    outdic : dict
+        SOCCA results to store.
+    """
     cache_file = SOCCA_CACHE_DIR / f"{ssoid}.json"
     try:
         with open(cache_file, "w") as f:
             json.dump(outdic, f, default=float)
     except (OSError, TypeError, ValueError) as e:
-        print(f"SOCCA cache: écriture impossible : {e}")
+        _LOG.warning("SOCCA cache: could not write %s: %s", cache_file, e)
 
-    clean_socca_cache()  # nettoyage des vieux fichiers
+    clean_socca_cache()  # remove the old files
+
 
 def apply_socca(pdf):
-    """ """
+    """Run the SOCCA fit on the observations of one object.
+
+    Parameters
+    ----------
+    pdf : pandas.DataFrame
+        Fink observations with ephemerides (RA, DEC, Dobs, Dhelio, Phase...).
+
+    Returns
+    -------
+    dict
+        SOCCA parameters and their errors, or an entry starting with "Failed"
+        if the fit did not succeed.
+    """
     jd_lt = compute_light_travel_correction(pdf["i:jd"], pdf["Dobs"])
     np.random.seed(seed=3)
     pdf_socca = pd.DataFrame(
@@ -4178,7 +4246,7 @@ def apply_socca(pdf):
         pdf_socca["dec"],
     )
 
-    # Wrap columns inplace
+    # Wrap columns in-place
     pdf_transposed = pd.DataFrame(
         {colname: [pdf_socca[colname].to_numpy()] for colname in pdf_socca.columns}
     )
@@ -4207,9 +4275,9 @@ def apply_socca(pdf):
     )
 
     outdic = sanitize_dict(outdic)
-    print(outdic.keys())
-    print(outdic)
+    _LOG.debug("SOCCA results: %s", outdic)
     return outdic
+
 
 @app.callback(
     [
@@ -4222,7 +4290,27 @@ def apply_socca(pdf):
     prevent_initial_call=True,
 )
 def compute_socca_from_lightcurve(model, object_sso):
-    """Compute the selected model from the Lightcurve tab"""
+    """Compute the selected model from the Lightcurve tab.
+
+    For SOCCA, the results are read from the cache when available, and
+    stored in `socca-params` so that the Phase curve tab and the 3D view can reuse them.
+
+    Parameters
+    ----------
+    model : str
+        Selected model name.
+    object_sso : str
+        JSON of the Fink observations.
+
+    Returns
+    -------
+    dict or None
+        SOCCA parameters (no_update for the other models, None on failure).
+    str
+        Loading message, empty on success.
+    dash.html.Div
+        Results table, or an alert if the fit did not converge.
+    """
     if not object_sso:
         raise PreventUpdate
 
@@ -4240,6 +4328,7 @@ def compute_socca_from_lightcurve(model, object_sso):
         if outdic is None:
             outdic = apply_socca(pdf)
             if any(k.startswith("Failed") for k in outdic):
+                _LOG.warning("SOCCA fit failed for %s", ssoid)
                 return None, "SOCCA fit failed", alert
             save_socca_cache(ssoid, outdic)
         socca_out = outdic
