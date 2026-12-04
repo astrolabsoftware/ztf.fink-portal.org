@@ -569,6 +569,102 @@ def tab_observability(pdf):
         withBorder=True,
     )
 
+    if "r:diaObjectId" in pdf.columns:
+        target_name = "LSST-AP-DO-" + str(pdf["r:diaObjectId"].to_numpy()[0])
+    else:
+        target_name = None
+
+    bhtom_parameters = dmc.Fieldset(
+        [
+            dmc.Text("Target will be submitted under your user account.", fw=700),
+            dmc.Space(h=10),
+            dmc.PasswordInput(
+                id="token_bhtom",
+                placeholder="Enter your token",
+                label="BHTOM token",
+                size="sm",
+                radius="sm",
+                required=True,
+            ),
+            dmc.TextInput(
+                id="name_bhtom",
+                label="Name",
+                value=target_name,
+                placeholder="Enter a target name",
+                size="sm",
+                radius="sm",
+                required=True,
+            ),
+            dmc.TextInput(
+                id="ra_bhtom",
+                label="RA",
+                placeholder="in decimal degrees",
+                size="sm",
+                radius="sm",
+                value=pdf["i:ra"].mean(),
+                required=True,
+                disabled=True,
+            ),
+            dmc.TextInput(
+                id="dec_bhtom",
+                label="Dec",
+                placeholder="in decimal degrees",
+                size="sm",
+                radius="sm",
+                value=pdf["i:dec"].mean(),
+                required=True,
+                disabled=True,
+            ),
+            dmc.TextInput(
+                id="epoch_bhtom",
+                label="Epoch",
+                size="sm",
+                radius="sm",
+                value="2000.0",
+                required=True,
+                disabled=True,
+            ),
+            dmc.NumberInput(
+                id="importance_bhtom",
+                label="Importance",
+                description="0 (no priority, do not observe) to 10 (highest priority, observe now)",
+                size="sm",
+                radius="sm",
+                min=0,
+                max=10,
+                value=0,
+            ),
+            dmc.NumberInput(
+                id="cadence_bhtom",
+                label="Cadence",
+                description="In days, how frequently you want to repeat the observations",
+                size="sm",
+                radius="sm",
+                value=1,
+                min=0,
+            ),
+            dmc.Textarea(
+                id="description_bhtom",
+                label="Description",
+                description="Short human readable description, and anything helping observers.",
+                size="sm",
+                radius="sm",
+            ),
+            dmc.Space(h=10),
+            dmc.Button(
+                "Submit",
+                leftSection=DashIconify(icon="ion:plus"),
+                size="xs",
+                radius="xl",
+                variant="outline",
+                id="submit_bhtom_button",
+                color="dark",
+                style={"margin": "0px"},
+            ),
+        ],
+        className="mb-3",  # , style={'width': '100%', 'display': 'inline-block'}
+    )
+
     card3 = dmc.Accordion(
         disableChevronRotation=True,
         multiple=True,
@@ -593,7 +689,28 @@ def tab_observability(pdf):
                 ],
                 value="external",
             ),
+            dmc.AccordionItem(
+                [
+                    dmc.AccordionControl(
+                        dmc.Group([
+                            dmc.Avatar(
+                                src="https://bh-tom2.astrouw.edu.pl/static/logo.png",
+                                radius="xs",
+                                size=20,
+                            ),
+                            html.Div(dmc.Text("Request follow-up from BHTOM")),
+                        ])
+                    ),
+                    dmc.AccordionPanel(
+                        dmc.Stack(
+                            bhtom_parameters,
+                        ),
+                    ),
+                ],
+                value="bhtom",
+            ),
         ],
+        value="external",
         styles={"content": {"padding": "5px"}},
     )
 
@@ -729,6 +846,105 @@ which may result in less accurate predictions than those for a static object."""
         ]
     )
     return tab_content_
+
+
+@app.callback(
+    Output("notification-container", "sendNotifications", allow_duplicate=True),
+    [
+        Input("token_bhtom", "value"),
+        Input("name_bhtom", "value"),
+        Input("ra_bhtom", "value"),
+        Input("dec_bhtom", "value"),
+        Input("epoch_bhtom", "value"),
+        Input("importance_bhtom", "value"),
+        Input("cadence_bhtom", "value"),
+        Input("description_bhtom", "value"),
+        Input("submit_bhtom_button", "n_clicks"),
+    ],
+    prevent_initial_call=True,
+    running=[
+        (
+            Output("submit_bhtom_button", "loading"),
+            True,
+            False,
+        ),
+    ],
+)
+def submit_bhtom(
+    token, name, ra, dec, epoch, importance, cadence, description, nclicks
+):
+    """Submit target creation to BHTOM"""
+    if nclicks is None:
+        return no_update
+
+    if (token is None) or (token == ""):
+        notification = dict(
+            title="You need to enter your BHTOM token",
+            id="show-notify",
+            action="show",
+            color="red",
+            autoClose=False,
+        )
+        return [notification]
+
+    if name is None:
+        notification = dict(
+            title="You need to specify a target name",
+            id="show-notify",
+            action="show",
+            color="red",
+            autoClose=False,
+        )
+        return [notification]
+
+    if ra is None or dec is None:
+        notification = dict(
+            title="You need to specify ra/dec coordinates",
+            id="show-notify",
+            action="show",
+            color="red",
+            autoClose=False,
+        )
+        return [notification]
+
+    headers = {"Authorization": "Token {}".format(token)}
+
+    data = {
+        "name": name,
+        "ra": ra,
+        "dec": dec,
+        "epoch": epoch,
+        "importance": int(importance),
+        "cadence": int(cadence),
+        "description": description,
+    }
+
+    response = requests.post(
+        url="https://bh-tom2.astrouw.edu.pl/targets/createTarget/",
+        headers=headers,
+        data=data,
+    )
+
+    if response.status_code in [200, 201]:
+        notification = dict(
+            title="Target created successfully",
+            message=f"https://bhtom.space/public/targets/{name}",
+            id="show-notify",
+            action="show",
+            color="green",
+            autoClose=False,
+        )
+    else:
+        notification = dict(
+            title="Error while submitting target",
+            message=response.text,
+            id="show-notify",
+            action="show",
+            color="red",
+            autoClose=False,
+        )
+        _LOG.warning("status: {} - {}".format(response.status_code, response.text))
+    return [notification]
 
 
 def tab7_content():
