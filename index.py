@@ -13,6 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import io
+import logging
 
 import dash
 from dash import (
@@ -57,6 +58,8 @@ import pandas as pd
 import numpy as np
 
 import urllib
+
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
 config_args = extract_configuration("config.yml")
 
@@ -790,6 +793,7 @@ def display_table_results(table, query):
         Input("result_table", "columns"),
         Input("modal_skymap", "is_open"),
     ],
+    background=True,
 )
 def display_skymap(data, columns, is_open):
     """Display explorer result on a sky map (Aladin lite). Limited to 1000 sources total.
@@ -834,7 +838,8 @@ def display_skymap(data, columns, is_open):
             allowFullZoomout: true,
             showContextMenu: true,
             showCooGridControl: true,
-            fov: 360
+            fov: 360,
+            timeout: 1,
             }}
         );
         """.format(ra0, dec0)
@@ -929,7 +934,11 @@ def modal_skymap():
                             [
                                 visdcc.Run_js(
                                     id="aladin-lite-div-skymap",
-                                    style={"border": "0"},
+                                    style={
+                                        "border": "0",
+                                        "width": "100%",
+                                        "height": "100%",
+                                    },
                                 ),
                             ],
                             style={
@@ -1825,6 +1834,16 @@ navbar = dmc.AppShellHeader(
                                             "color": "gray",
                                         },
                                         href="/stats",
+                                        size="sm",
+                                    ),
+                                    dmc.Anchor(
+                                        "AI",
+                                        style={
+                                            "textTransform": "capitalize",
+                                            "textDecoration": "none",
+                                            "color": "gray",
+                                        },
+                                        href="/download",
                                         size="sm",
                                     ),
                                 ],

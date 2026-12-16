@@ -117,3 +117,4 @@ FinkBrowser.log
 Lomikel.log
 portal-env/
 lci/
+*.parquet

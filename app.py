@@ -38,7 +38,7 @@ external_stylesheets = [
 
 external_stylesheets = external_stylesheets + dmc.styles.ALL
 external_scripts = [
-    "//aladin.u-strasbg.fr/AladinLite/api/v3/3.2.0/aladin.js",
+    "//aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.js",
     "//cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js",
     "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
     "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js",
