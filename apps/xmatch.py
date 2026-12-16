@@ -156,20 +156,21 @@ def upload_catalog():
                     dmc.HoverCardTarget(
                         dmc.Switch(
                             id="radius-switch",
-                            onLabel=dmc.Text(
-                                "Variable",
-                                size="sm",
-                                fw=400,
-                            ),
-                            offLabel=dmc.Text(
-                                "Unique",
-                                size="sm",
-                                fw=400,
-                            ),
+                            label=dmc.Text("Unique or variable:", size="sm", c="gray"),
+                            labelPosition="left",
                             size="lg",
                             mb=10,
                             checked=False,
                             withThumbIndicator=False,
+                            w=250,
+                            styles={
+                                "body": {
+                                    "width": "100%",
+                                    "display": "flex",
+                                    "justifyContent": "space-between",
+                                    "alignItems": "center",
+                                }
+                            },
                         )
                     ),
                     dmc.HoverCardDropdown(
@@ -187,8 +188,8 @@ Choose Variable if your dataset has a column for specific radiuses per sources.
             radius_number,
             radius_select,
         ],
-        gap="xs",
-        align="center",
+        gap=0,
+        align="stretch",
     )
 
     ra = dmc.Select(
@@ -239,7 +240,7 @@ Choose Variable if your dataset has a column for specific radiuses per sources.
                 },
             ),
             html.Div(id="output-data-upload"),
-            dmc.Space(h=10),
+            dmc.Space(h=15),
             dmc.Group(
                 [ra, dec, identifier, radius_stack], justify="center", align="flex-end"
             ),
