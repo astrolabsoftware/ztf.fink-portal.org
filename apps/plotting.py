@@ -16,6 +16,7 @@
 import io
 import copy
 import datetime
+import logging
 import textwrap
 from copy import deepcopy
 
@@ -49,7 +50,7 @@ from fink_utils.sso.spins import (
     func_hg,
     func_hg1g2,
     func_shg1g2,
-    func_hg12,
+    func_hg12,              
     func_socca,
 )
 from fink_utils.sso.utils import compute_light_travel_correction
@@ -65,6 +66,8 @@ from sbpy.photometry import HG, HG1G2
 
 from app import app
 
+_LOG = logging.getLogger(__name__)
+
 # from apps import __file__
 from apps.statistics import dic_names
 from apps.utils import (
@@ -79,6 +82,10 @@ from apps.utils import (
     apparent_flux_dr,
 )
 import apps.observability.utils as observability
+import json
+import time
+import tempfile
+from pathlib import Path
 
 COLORS_ZTF = ["#15284F", "#F5622E"]
 COLORS_ZTF_NEGATIVE = ["#274667", "#F57A2E"]
@@ -87,7 +94,11 @@ ZTF_BANDS = {
     1: {"label": "g", "color": COLORS_ZTF[0]},
     2: {"label": "r", "color": COLORS_ZTF[1]},
 }
+SOCCA_PARAMS = ["H", "G1", "G2", "alpha0", "delta0", "period", "a_b", "a_c", "phi0"]
 
+SOCCA_CACHE_DIR = Path(tempfile.gettempdir()) / "fink_socca_cache"
+SOCCA_CACHE_DIR.mkdir(exist_ok=True)
+SOCCA_CACHE_TTL = 24 * 3600  # 24 h
 
 def make_band_trace(
     fid,
@@ -148,9 +159,6 @@ def make_band_trace(
         trace["error_y"].update(error_y)
 
     trace.update(kwargs)
-
-    if name and "DR" in name:
-        print(trace["marker"])
 
     return trace
 
@@ -3787,12 +3795,18 @@ def draw_sso_lightcurve(pdf) -> dict:
         "layout": layout,
     }
     graph = dcc.Graph(
+        id="sso-lightcurve",
         figure=figure,
         style={
             "width": "100%",
             "height": "30pc",
         },
-        config={"displayModeBar": False},
+        config={
+            "displayModeBar": "hover",
+            "displaylogo": False,
+            "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"],
+            "toImageButtonOptions": {"format": "png", "filename": "lightcurve", "scale": 3},
+        },
     )
     card = dmc.Paper(graph)
     return card
@@ -4019,8 +4033,182 @@ def sanitize_dict(outdic):
     return outdic2
 
 
+filters = {1: "g", 2: "r", 3: "i"}
+
+models = {
+    "HG1G2": dict(params=["H", "G1", "G2"], bounds=([-3, 0, 0], [30, 1, 1]), p0=[15.0, 0.15, 0.15]),
+    "HG12": dict(params=["H", "G12"], bounds=([-3, 0], [30, 1]), p0=[15.0, 0.15]),
+    "HG": dict(params=["H", "G"], bounds=([-3, 0], [30, 1]), p0=[15.0, 0.15]),
+    "SHG1G2": dict(
+        params=["H", "G1", "G2", "R", "alpha0", "delta0"],
+        bounds=([-3, 0, 0, 3e-1, 0, -np.pi / 2], [30, 1, 1, 1, 2 * np.pi, np.pi / 2]),
+        p0=[15.0, 0.15, 0.15, 0.8, np.pi, 0.0],
+    ),
+    "sfHG1G2": dict(params=["<H>", "G1", "G2"], bounds=None, p0=None),
+    "SOCCA": dict(params=SOCCA_PARAMS, bounds=None, p0=None),
+}
+
+
+def fit_model(pdf, model):
+    """Fit a photometric model (any model except SOCCA) on the observations.
+
+    Parameters
+    ----------
+    pdf : pandas.DataFrame
+        Fink observations of one object, with reduced magnitudes and phase angles.
+    model : str
+        Model name, must be a key of `models` (HG1G2, HG12, HG, SHG1G2, sfHG1G2).
+
+    Returns
+    -------
+    dict or None
+        Fitted parameters and their errors, None if the fit did not converge.
+    """
+    outdic = estimate_sso_params(
+        magpsf_red=pdf["i:magpsf_red"].to_numpy(),
+        sigmapsf=pdf["i:sigmapsf"].to_numpy(),
+        phase=np.deg2rad(pdf["Phase"].to_numpy()),
+        filters=pdf["i:fid"].to_numpy(),
+        ra=np.deg2rad(pdf["i:ra"].to_numpy()),
+        dec=np.deg2rad(pdf["i:dec"].to_numpy()),
+        jd=pdf["i:jd"].to_numpy(),
+        p0=models[model]["p0"],
+        bounds=models[model]["bounds"],
+        model=model,
+        normalise_to_V=False,
+        ssnamenr=pdf["i:ssnamenr"].to_numpy()[0],
+    )
+    if outdic["fit"] != 0:
+        return None
+
+    if model == "sfHG1G2":
+        for f in np.unique(pdf["i:fid"].to_numpy()):
+            napp = range(outdic["n_app_{}".format(f)])
+            outdic["<H>_{}".format(f)] = np.mean([outdic["H{}_{}".format(a, f)] for a in napp])
+            outdic["err_<H>_{}".format(f)] = np.sqrt(
+                np.sum([outdic["err_H{}_{}".format(a, f)] ** 2 for a in napp])
+            )
+    return outdic
+
+
+def make_table(outdic, model, filts, table_id):
+    """Build the table of fitted parameters, one row per filter.
+
+    Parameters
+    ----------
+    outdic : dict
+        Fit results (parameters and their errors).
+    model : str
+        Model name, must be a key of `models`.
+    filts : array-like of int
+        Filter ids present in the data (1 for g, 2 for r).
+    table_id : str
+        Dash id of the table.
+
+    Returns
+    -------
+    dash.dash_table.DataTable
+        Table showing each parameter with its error.
+    """
+    params = models[model]["params"]
+
+    if model == "sfHG1G2":
+        dd = {"": [filters[f] + " band ({} apparitions)".format(int(outdic["n_app_{}".format(f)])) for f in filts]}
+    else:
+        dd = {"": [filters[f] + " band" for f in filts]}
+    dd.update({param: [""] * len(filts) for param in params})
+    df_table = pd.DataFrame(dd, index=[filters[f] for f in filts])
+
+    for f in filts:
+        for param in params:
+            suffix = f"_{f}" if param in ["<H>", "H", "G", "G1", "G2", "G12"] else ""
+            loc = df_table[param].index == filters[f]
+            df_table.loc[loc, param] = "{:.2f} &plusmn; {:.2f}".format(
+                outdic[param + suffix], outdic["err_" + param + suffix]
+            )
+
+    columns = [{"id": c, "name": c, "type": "text", "presentation": "markdown"} for c in df_table.columns]
+
+    return dash_table.DataTable(
+        id=table_id,
+        columns=columns,
+        data=df_table.to_dict("records"),
+        style_as_list_view=True,
+        style_data={"backgroundColor": "rgb(248, 248, 248, .7)"},
+        style_table={"width": "100%", "maxWidth": "100%", "overflowX": "auto"},
+        style_cell={"padding": "5px", "textAlign": "left", "border": "0.5px solid grey"},
+        style_filter={"backgroundColor": "rgb(238, 238, 238, .7)"},
+        style_header={"backgroundColor": "rgb(230, 230, 230)", "fontWeight": "bold"},
+    )
+
+
+def get_socca_cache(ssoid):
+    """Read the SOCCA results from the cache if they are less than 24 h old.
+
+    Parameters
+    ----------
+    ssoid : str
+        Solar system object identifier.
+
+    Returns
+    -------
+    dict or None
+        Cached SOCCA results, None if missing, expired or unreadable.
+    """
+    f = SOCCA_CACHE_DIR / f"{ssoid}.json"
+    try:
+        if time.time() - f.stat().st_mtime < SOCCA_CACHE_TTL:
+            return json.loads(f.read_text())
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def clean_socca_cache():
+    """Delete all the cache files older than 24 h."""
+    now = time.time()
+    for f in SOCCA_CACHE_DIR.glob("*.json"):
+        try:
+            if now - f.stat().st_mtime > SOCCA_CACHE_TTL:
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def save_socca_cache(ssoid, outdic):
+    """Save the SOCCA results in a temporary JSON file, then clean the old files.
+
+    Parameters
+    ----------
+    ssoid : str
+        Solar system object identifier.
+    outdic : dict
+        SOCCA results to store.
+    """
+    cache_file = SOCCA_CACHE_DIR / f"{ssoid}.json"
+    try:
+        with open(cache_file, "w") as f:
+            json.dump(outdic, f, default=float)
+    except (OSError, TypeError, ValueError) as e:
+        _LOG.warning("SOCCA cache: could not write %s: %s", cache_file, e)
+
+    clean_socca_cache()  # remove the old files
+
+
 def apply_socca(pdf):
-    """ """
+    """Run the SOCCA fit on the observations of one object.
+
+    Parameters
+    ----------
+    pdf : pandas.DataFrame
+        Fink observations with ephemerides (RA, DEC, Dobs, Dhelio, Phase...).
+
+    Returns
+    -------
+    dict
+        SOCCA parameters and their errors, or an entry starting with "Failed"
+        if the fit did not succeed.
+    """
     jd_lt = compute_light_travel_correction(pdf["i:jd"], pdf["Dobs"])
     np.random.seed(seed=3)
     pdf_socca = pd.DataFrame(
@@ -4062,7 +4250,7 @@ def apply_socca(pdf):
         pdf_socca["dec"],
     )
 
-    # Wrap columns inplace
+    # Wrap columns in-place
     pdf_transposed = pd.DataFrame(
         {colname: [pdf_socca[colname].to_numpy()] for colname in pdf_socca.columns}
     )
@@ -4091,17 +4279,79 @@ def apply_socca(pdf):
     )
 
     outdic = sanitize_dict(outdic)
+    _LOG.debug("SOCCA results: %s", outdic)
     return outdic
 
 
 @app.callback(
-    Output("sso_phasecurve", "children"),
     [
-        Input("switch-phase-curve-func", "value"),
+        Output("socca-params", "data"),
+        Output("socca-loading", "children"),
+        Output("socca-lightcurve-results", "children"),
     ],
+    Input("switch-lightcurve-func", "value"),
+    Input("object-sso", "data"),
+    prevent_initial_call=True,
+)
+def compute_socca_from_lightcurve(model, object_sso):
+    """Compute the selected model from the Lightcurve tab.
+
+    For SOCCA, the results are read from the cache when available, and
+    stored in `socca-params` so that the Phase curve tab and the 3D view can reuse them.
+
+    Parameters
+    ----------
+    model : str
+        Selected model name.
+    object_sso : str
+        JSON of the Fink observations.
+
+    Returns
+    -------
+    dict or None
+        SOCCA parameters (no_update for the other models, None on failure).
+    str
+        Loading message, empty on success.
+    dash.html.Div
+        Results table, or an alert if the fit did not converge.
+    """
+    if not object_sso:
+        raise PreventUpdate
+
+    pdf = pd.read_json(io.StringIO(object_sso))
+    if pdf.empty or model not in models:
+        raise PreventUpdate
+
+    pdf["i:fid"] = pdf["i:fid"].astype(int)
+    filts = np.unique(pdf["i:fid"].to_numpy())
+    alert = dbc.Alert("The fitting procedure could not converge.", color="danger")
+
+    if model == "SOCCA":
+        ssoid = str(pdf["i:ssnamenr"].iloc[0])
+        outdic = get_socca_cache(ssoid)
+        if outdic is None:
+            outdic = apply_socca(pdf)
+            if any(k.startswith("Failed") for k in outdic):
+                _LOG.warning("SOCCA fit failed for %s", ssoid)
+                return None, "SOCCA fit failed", alert
+            save_socca_cache(ssoid, outdic)
+        socca_out = outdic
+    else:
+        outdic = fit_model(pdf, model)
+        if outdic is None:
+            return no_update, "", alert
+        socca_out = no_update
+
+    table = make_table(outdic, model, filts, "lightcurve_table")
+    return socca_out, "", dmc.Paper([table])
+
+@app.callback(
+    Output("sso_phasecurve", "children"),
+    Input("switch-phase-curve-func", "value"),
+    Input("socca-params", "data"),
     State("object-sso", "data"),
 )
-def draw_sso_phasecurve(switch_func: str, object_sso) -> dict:
+def draw_sso_phasecurve(model: str, socca_params, object_sso) -> dict:
     """Draw SSO object phase curve"""
     pdf = pd.read_json(io.StringIO(object_sso))
     if pdf.empty:
@@ -4122,8 +4372,6 @@ def draw_sso_phasecurve(switch_func: str, object_sso) -> dict:
     # type conversion
     pdf["i:fid"] = pdf["i:fid"].astype(int)
 
-    # Disctionary for filters
-    filters = {1: "g", 2: "r", 3: "i"}
     filts = np.unique(pdf["i:fid"].to_numpy())
 
     figs = []
@@ -4141,54 +4389,28 @@ def draw_sso_phasecurve(switch_func: str, object_sso) -> dict:
 
     phase = np.deg2rad(pdf["Phase"].to_numpy())
 
-    if switch_func == "SOCCA":
+    # fitfunc et phase_funcs (params, bounds, p0 sont dans `models`)
+    if model == "SOCCA":
         fitfunc = func_socca
-        params = ["H", "G1", "G2", "alpha0", "delta0", "period", "a_b", "a_c", "phi0"]
-        bounds = None
-        p0 = None
         phase_funcs = [
             HG1G2._phi1(phase),
             HG1G2._phi2(phase),
             HG1G2._phi3(phase),
             np.deg2rad(pdf["i:ra"].to_numpy()),
             np.deg2rad(pdf["i:dec"].to_numpy()),
-            compute_light_travel_correction(pdf["i:jd"], pdf["Dobs"]),
+            pdf["i:jd"].to_numpy(),
         ]
-    elif switch_func == "HG1G2":
+    elif model == "HG1G2":
         fitfunc = func_hg1g2
-        params = ["H", "G1", "G2"]
-        bounds = (
-            [-3, 0, 0],
-            [30, 1, 1],
-        )
-        p0 = [15.0, 0.15, 0.15]
         phase_funcs = [HG1G2._phi1(phase), HG1G2._phi2(phase), HG1G2._phi3(phase)]
-    elif switch_func == "HG12":
+    elif model == "HG12":
         fitfunc = func_hg12
-        params = ["H", "G12"]
-        bounds = (
-            [-3, 0],
-            [30, 1],
-        )
-        p0 = [15.0, 0.15]
         phase_funcs = [HG1G2._phi1(phase), HG1G2._phi2(phase), HG1G2._phi3(phase)]
-    elif switch_func == "HG":
+    elif model == "HG":
         fitfunc = func_hg
-        params = ["H", "G"]
-        bounds = (
-            [-3, 0],
-            [30, 1],
-        )
-        p0 = [15.0, 0.15]
         phase_funcs = [HG._hgphi(phase, 1), HG._hgphi(phase, 2)]
-    elif switch_func == "SHG1G2":
+    elif model == "SHG1G2":
         fitfunc = func_shg1g2
-        params = ["H", "G1", "G2", "R", "alpha0", "delta0"]
-        bounds = (
-            [-3, 0, 0, 3e-1, 0, -np.pi / 2],
-            [30, 1, 1, 1, 2 * np.pi, np.pi / 2],
-        )
-        p0 = [15.0, 0.15, 0.15, 0.8, np.pi, 0.0]
         phase_funcs = [
             HG1G2._phi1(phase),
             HG1G2._phi2(phase),
@@ -4196,97 +4418,43 @@ def draw_sso_phasecurve(switch_func: str, object_sso) -> dict:
             np.deg2rad(pdf["i:ra"].to_numpy()),
             np.deg2rad(pdf["i:dec"].to_numpy()),
         ]
-    elif switch_func == "sfHG1G2":
-        fitfunc = func_hg1g2
-        # Use HG1G2 under the hood, with H = mean(H)
-        params = ["<H>", "G1", "G2"]
-        bounds = None
-        p0 = None
+    elif model == "sfHG1G2":
+        fitfunc = func_hg1g2  # HG1G2 avec H = mean(H)
         phase_funcs = [HG1G2._phi1(phase), HG1G2._phi2(phase), HG1G2._phi3(phase)]
-
-    layout = deepcopy(layout_sso_phasecurve)
-    layout["title"]["text"] = "Reduced &#967;<sup>2</sup>: "
-
-    # Multi-band fit
-    if switch_func == "SOCCA":
-        outdic = apply_socca(pdf)
-        failed = np.sum([i.startswith("Failed") for i in outdic])
-        if failed > 0:
-            return dbc.Alert(
-                "The fitting procedure could not converge: {}.".format(outdic),
-                color="danger",
-            )
     else:
-        outdic = estimate_sso_params(
-            magpsf_red=pdf["i:magpsf_red"].to_numpy(),
-            sigmapsf=pdf["i:sigmapsf"].to_numpy(),
-            phase=np.deg2rad(pdf["Phase"].to_numpy()),
-            filters=pdf["i:fid"].to_numpy(),
-            ra=np.deg2rad(pdf["i:ra"].to_numpy()),
-            dec=np.deg2rad(pdf["i:dec"].to_numpy()),
-            jd=pdf["i:jd"].to_numpy(),
-            p0=p0,
-            bounds=bounds,
-            model=switch_func,
-            normalise_to_V=False,
-            ssnamenr=pdf["i:ssnamenr"].to_numpy()[0],
-        )
-        if outdic["fit"] != 0:
+        raise PreventUpdate
+
+    params = models[model]["params"]
+
+    # Fit
+    if model == "SOCCA":
+        if not socca_params:
+            return dbc.Alert(
+                "Please compute SOCCA from the Lightcurve tab first.",
+                color="warning",
+            )
+        outdic = socca_params
+    else:
+        outdic = fit_model(pdf, model)
+        if outdic is None:
             return dbc.Alert(
                 "The fitting procedure could not converge.", color="danger"
             )
 
-    if switch_func == "sfHG1G2":
-        # H mean for each filter
-        for f in filts:
-            outdic["<H>_{}".format(f)] = np.mean(
-                [
-                    outdic["H{}_{}".format(a, f)]
-                    for a in range(outdic["n_app_{}".format(f)])
-                ]
-            )
+    table = make_table(outdic, model, filts, "phasecurve_table")
 
-            # assuming uncorrelated and random, which is obviously wrong
-            outdic["err_<H>_{}".format(f)] = np.sqrt(
-                np.sum(
-                    [
-                        outdic["err_H{}_{}".format(a, f)] ** 2
-                        for a in range(outdic["n_app_{}".format(f)])
-                    ]
-                )
-            )
-
-    if switch_func == "sfHG1G2":
-        dd = {
-            "": [
-                filters[f]
-                + " band ({} apparitions)".format(int(outdic["n_app_{}".format(f)]))
-                for f in filts
-            ]
-        }
-    else:
-        dd = {"": [filters[f] + " band" for f in filts]}
-    dd.update({i: [""] * len(filts) for i in params})
-    df_table = pd.DataFrame(
-        dd,
-        index=[filters[f] for f in filts],
-    )
+    layout = deepcopy(layout_sso_phasecurve)
+    layout["title"]["text"] = "Reduced &#967;<sup>2</sup>: "
 
     for i, f in enumerate(filts):
         cond = pdf["i:fid"] == f
         popt = []
         for param in params:
             # filter dependent
-            if param in ["<H>", "H", "G1", "G2", "G12"]:
+            if param in ["<H>", "H", "G", "G1", "G2", "G12"]:
                 suffix = f"_{f}"
             else:
                 suffix = ""
-
-            loc = df_table[param].index == filters[f]
-            df_table.loc[loc, param] = "{:.2f} &plusmn; {:.2f}".format(
-                outdic[param + suffix],
-                outdic["err_" + param + suffix],
-            )
 
             # rad2deg
             if param in ["alpha0", "delta0"]:
@@ -4353,13 +4521,13 @@ def draw_sso_phasecurve(switch_func: str, object_sso) -> dict:
                 "mode": "markers",
                 "name": f"Residual {filters[f]}",
                 "showlegend": False,
-                "marker": {
-                    "color": COLORS_ZTF[i],
-                },
+                "customdata": (pdf.loc[cond, "i:jd"] - 2400000.5).to_numpy(),
+                "hovertemplate": "Residual: %{y:.2f}<br>Phase: %{x:.2f}<br>mjd: %{customdata}<extra></extra>",
+                "marker": {"color": COLORS_ZTF[i]},
             },
         )
 
-    if switch_func == "sfHG1G2":
+    if model == "sfHG1G2":
         for f in filts:
             layout["title"]["text"] += "  {}:{:.2f}  ".format(
                 filters[f], outdic["chi2red_{}".format(f)]
@@ -4377,65 +4545,20 @@ def draw_sso_phasecurve(switch_func: str, object_sso) -> dict:
         "layout": layout,
     }
 
-    columns = [
-        {
-            "id": c,
-            "name": c,
-            "type": "text",
-            # 'hideable': True,
-            "presentation": "markdown",
-        }
-        for c in df_table.columns
-    ]
-
-    table = dash_table.DataTable(
-        id="phasecurve_table",
-        columns=columns,
-        data=df_table.to_dict("records"),
-        style_as_list_view=True,
-        style_data={
-            "backgroundColor": "rgb(248, 248, 248, .7)",
-        },
-        style_table={"maxWidth": "100%"},
-        style_cell={
-            "padding": "5px",
-            "textAlign": "left",
-            "border": "0.5px solid grey",
-        },
-        style_filter={"backgroundColor": "rgb(238, 238, 238, .7)"},
-        style_header={
-            "backgroundColor": "rgb(230, 230, 230)",
-            "fontWeight": "bold",
-        },
-    )
-
     graph1 = dcc.Graph(
         figure=figure,
-        style={
-            "width": "100%",
-            "height": "25pc",
-        },
+        style={"width": "100%", "height": "25pc"},
         config={"displayModeBar": False},
     )
 
     graph2 = dcc.Graph(
+        id="sso-phasecurve-residual",
         figure=residual_figure,
-        style={
-            "width": "100%",
-            "height": "15pc",
-        },
+        style={"width": "100%", "height": "15pc"},
         config={"displayModeBar": False},
     )
-    card = dmc.Paper(
-        [
-            graph1,
-            html.Br(),
-            graph2,
-            html.Br(),
-            table,
-        ],
-    )
-    return card
+
+    return dmc.Paper([graph1, html.Br(), graph2, html.Br(), table])
 
 
 def draw_tracklet_lightcurve(pdf) -> dict:
