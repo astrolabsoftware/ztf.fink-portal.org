@@ -569,8 +569,8 @@ def tab_observability(pdf):
         withBorder=True,
     )
 
-    if "r:diaObjectId" in pdf.columns:
-        target_name = "LSST-AP-DO-" + str(pdf["r:diaObjectId"].to_numpy()[0])
+    if "i:objectId" in pdf.columns:
+        target_name = "ZTF-FINK-OID-" + str(pdf["i:objectId"].to_numpy()[0])
     else:
         target_name = None
 
