@@ -15,6 +15,8 @@
 import io
 import logging
 
+from flask import send_from_directory
+
 import dash
 from dash import (
     html,
@@ -2055,6 +2057,12 @@ def display_page(pathname, searchurl):
 
 server.config["JSONIFY_PRETTYPRINT_REGULAR"] = True
 server.config["JSON_SORT_KEYS"] = False
+
+
+@app.server.route("/robots.txt")
+def send_robots():
+    return send_from_directory("assets", "robots.txt")
+
 
 if __name__ == "__main__":
     app.run_server(config_args["HOST"], debug=True, port=config_args["PORT"])
