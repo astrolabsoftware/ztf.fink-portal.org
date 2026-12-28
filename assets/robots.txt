@@ -1,20 +1,3 @@
-User-agent: FacebookBot
-Disallow: /
-
-User-agent: meta-externalagent
-Disallow: /
-
-User-agent: meta-externalfetcher
-Disallow: /
-
-User-agent: ClaudeBot
-Disallow: /
-
-User-agent: Claude-SearchBot
-Disallow: /
-
-User-agent: Claude-User
-Disallow: /
-
-User-agent: Reflectionbot
+User-agent: *
+Allow: /$
 Disallow: /
